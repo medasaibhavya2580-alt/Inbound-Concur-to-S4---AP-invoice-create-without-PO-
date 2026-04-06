@@ -1,0 +1,428 @@
+"We have standard bapi - BAPI_ACC_DOCUMENT POST there all the inport and export prameters as passed as entity set and and assoication is maintain to link the object.
+" declaration part MPC EXT:
+  TYPES: BEGIN OF ts_finial,
+             obj_type             TYPE awtyp,
+             obj_key              TYPE awkey,
+             obj_sys              TYPE awsys,
+             bus_act              TYPE glvor,
+             username             TYPE usnam,
+             header_txt           TYPE bktxt,
+             comp_code            TYPE bukrs,
+             doc_date             TYPE bldat,
+             pstng_date           TYPE budat,
+             trans_date           TYPE wwert_d,
+             fisc_year            TYPE gjahr,
+             fis_period           TYPE monat,
+             doc_type             TYPE blart,
+             Source               TYPE char30,
+             Process              TYPE char50,
+             ref_doc_no           TYPE xblnr,
+             ac_doc_no            TYPE belnr_d,
+             obj_key_r            TYPE awkey_rev,
+             reason_rev           TYPE acpi_stgrd,
+             compo_acc            TYPE compo,
+             tax_calc_date        TYPE txdat,
+             ev_postng_ctrl       TYPE fins_entry_view_postng_control,
+             ledger_group         TYPE fagl_ldgrp,
+             planned_rev_date     TYPE stodt,
+             bus_transaction_type TYPE fins_custbttype,
+             closingstep          TYPE fins_closingstep,
+             fulfilldate          TYPE fot_fulfilldate,
+             toaccountgl          TYPE STANDARD TABLE OF bapiacgl09 WITH EMPTY KEY,
+             toaccountpayable     TYPE STANDARD TABLE OF bapiacap09 WITH EMPTY KEY,
+             toaccounttax         TYPE STANDARD TABLE OF bapiactx09 WITH EMPTY KEY,
+             toaccountamount      TYPE STANDARD TABLE OF bapiaccr09 WITH EMPTY KEY,
+             tovalfields          TYPE STANDARD TABLE OF bapiackev9 WITH EMPTY KEY,
+             toreturn             TYPE STANDARD TABLE OF bapiret2 WITH EMPTY KEY,
+             torealstate          TYPE STANDARD TABLE OF bapiacre09 WITH EMPTY KEY,
+             topaymentcard        TYPE STANDARD TABLE OF bapiacpc09 WITH EMPTY KEY,
+             toextension2         TYPE STANDARD TABLE OF bapiacextc WITH EMPTY KEY,
+             toextension1         TYPE STANDARD TABLE OF bapiparex WITH EMPTY KEY,
+             tocriteria           TYPE STANDARD TABLE OF bapiackec9 WITH EMPTY KEY,
+             tocontractitem       TYPE STANDARD TABLE OF bapiaccait WITH EMPTY KEY,
+             toaccountwt          TYPE STANDARD TABLE OF bapiacwt09 WITH EMPTY KEY,
+             toaccountreceivable  TYPE STANDARD TABLE OF bapiacar09 WITH EMPTY KEY,
+
+           END OF ts_finial.
+
+"DPC Ext logic 
+
+
+    DATA: lv_entity_set TYPE /iwbep/mgw_tech_name,
+          ls_deep       TYPE zcl_zi_gbl_ap_invoice_mpc_ext=>ts_finial.
+    CONSTANTS: lc_entityset TYPE string VALUE 'DocumentHeaderSet',
+               lc_error     TYPE c   VALUE 'E',
+               lc_abort     TYPE c   VALUE 'A',
+               lc_2030      TYPE bukrs VALUE '2030'.
+
+    lv_entity_set = io_tech_request_context->get_entity_set_name( ).  " Identify target entity set.
+
+    IF lv_entity_set <> lc_entityset.
+      RAISE EXCEPTION TYPE /iwbep/cx_mgw_tech_exception
+        EXPORTING
+          textid = /iwbep/cx_mgw_tech_exception=>data_provider_not_found.
+
+    ELSEIF lv_entity_set = lc_entityset.
+      TRY.
+          io_data_provider->read_entry_data( IMPORTING es_data = ls_deep ).
+
+        CATCH cx_st_deserialization_error INTO DATA(lx_st).
+          mo_context->get_message_container( )->add_message(
+            iv_msg_type   = lc_error
+            iv_msg_id     = '00'
+            iv_msg_number = '398'
+            iv_msg_text   = | { TEXT-001 } { lx_st->get_text( ) }| ).
+          RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+            EXPORTING
+              textid = /iwbep/cx_mgw_busi_exception=>business_error.
+
+        CATCH cx_root INTO DATA(lx_root).
+          RAISE EXCEPTION TYPE /iwbep/cx_mgw_tech_exception
+            EXPORTING
+              previous = lx_root.
+      ENDTRY.
+
+      "Header
+      DATA(ls_docmentheader) = CORRESPONDING bapiache09( ls_deep ) ##ENH_OK.
+
+      "Items/Tables
+      DATA(lt_accountgl)         = CORRESPONDING bapiacgl09_tab( ls_deep-toaccountgl ).
+      DATA(lt_accountreceivable) = CORRESPONDING bapiacar09_tab( ls_deep-toaccountreceivable ).
+      DATA(lt_accountpayable) = VALUE  bapiacap09_tab( ).
+      DATA(lt_accounttax) = VALUE bapiactx09_tab( ).
+      DATA(lt_currencyamount) = VALUE  bapiaccr09_tab( ).
+
+      LOOP AT ls_deep-toaccountpayable ASSIGNING FIELD-SYMBOL(<fs_payload>).
+        DATA(lv_itemno_acc)  = <fs_payload>-itemno_acc.
+        DATA(lv_vendor) = <fs_payload>-vendor_no.
+        APPEND VALUE bapiacap09(
+            itemno_acc  = lv_itemno_acc
+            vendor_no   = lv_vendor
+            gl_account  = <fs_payload>-gl_account
+            ref_key_1   = <fs_payload>-ref_key_1
+            ref_key_2   = <fs_payload>-ref_key_2
+            ref_key_3   = <fs_payload>-ref_key_3
+            comp_code   = <fs_payload>-comp_code
+            bus_area    = <fs_payload>-bus_area
+            pmnttrms    = <fs_payload>-pmnttrms
+            alloc_nmbr  = <fs_payload>-alloc_nmbr
+            item_text   = <fs_payload>-item_text
+            sp_gl_ind   = <fs_payload>-sp_gl_ind
+            tax_code    = <fs_payload>-tax_code
+            tax_date    = <fs_payload>-tax_date
+            taxjurcode  = <fs_payload>-taxjurcode
+          ) TO lt_accountpayable.
+      ENDLOOP.
+
+      LOOP AT ls_deep-toaccounttax ASSIGNING FIELD-SYMBOL(<fs_tax>).
+        DATA(lv_itemno_tax) = <fs_tax>-itemno_tax.
+*        IF lv_xtxit IS  INITIAL.
+*          CLEAR lv_itemno_tax.
+*        ENDIF.
+        APPEND VALUE bapiactx09(
+          cond_key = <fs_tax>-cond_key
+          acct_key = <fs_tax>-acct_key
+          tax_rate = <fs_tax>-tax_rate
+          tax_date = <fs_tax>-tax_date
+          taxjurcode = <fs_tax>-taxjurcode
+          taxjurcode_deep = <fs_tax>-taxjurcode_deep
+          taxjurcode_level = <fs_tax>-taxjurcode_level
+          direct_tax = <fs_tax>-direct_tax
+          tax_calc_dt_from = <fs_tax>-tax_calc_dt_from
+          tax_country = <fs_tax>-tax_country
+          gl_account = <fs_tax>-gl_account
+          itemno_acc = <fs_tax>-itemno_acc
+          itemno_tax = lv_itemno_tax
+          tax_code   = <fs_tax>-tax_code
+        ) TO lt_accounttax.
+      ENDLOOP.
+
+      LOOP AT ls_deep-toaccountamount ASSIGNING FIELD-SYMBOL(<fs_amount>).
+        DATA(lv_currency) = <fs_amount>-currency.
+        IF lv_itemno_acc = <fs_amount>-itemno_acc.    "#EC SCOPE_OF_VAR
+          DATA(lv_wrbtr) =  <fs_amount>-amt_doccur.
+          IF lv_wrbtr < 0.
+            lv_wrbtr = lv_wrbtr * -1.
+          ENDIF.
+        ENDIF.
+        APPEND VALUE bapiaccr09(
+          itemno_acc        = <fs_amount>-itemno_acc
+          curr_type         = <fs_amount>-curr_type
+          currency          = lv_currency
+          currency_iso      = <fs_amount>-currency_iso
+          amt_doccur        = <fs_amount>-amt_doccur
+          exch_rate         = <fs_amount>-exch_rate
+          exch_rate_v       = <fs_amount>-exch_rate_v
+          amt_base          = <fs_amount>-amt_base
+          disc_base         = <fs_amount>-disc_base
+          disc_amt          = <fs_amount>-disc_amt
+          tax_amt           = <fs_amount>-tax_amt
+          amt_doccur_long   = <fs_amount>-amt_doccur_long
+          amt_base_long     = <fs_amount>-amt_base_long
+          disc_base_long    = <fs_amount>-disc_base_long
+          disc_amt_long     = <fs_amount>-disc_amt_long
+          tax_amt_long      = <fs_amount>-tax_amt_long
+        ) TO lt_currencyamount.
+      ENDLOOP.
+
+      DATA(lt_criteria)          = CORRESPONDING bapiackec9_tab( ls_deep-tocriteria ).
+      DATA(lt_valuefield)        = CORRESPONDING bapiackev9_tab( ls_deep-tovalfields ).
+      DATA(lt_extension1)        = CORRESPONDING bapiacextc_tab( ls_deep-toextension1 ).
+      DATA(lt_return)            = CORRESPONDING bapiret2_tab( ls_deep-toreturn ).
+      DATA(lt_paymentcard)       = CORRESPONDING bapiacpc09_tab( ls_deep-topaymentcard ).
+      DATA(lt_contractitem)      = CORRESPONDING bapiaccait_tab( ls_deep-tocontractitem ).
+      DATA(lt_extension2)        = CORRESPONDING bapiparex_tab( ls_deep-toextension2 ).
+      DATA(lt_realestate)        = CORRESPONDING bapiacre09_tab( ls_deep-torealstate ).
+      DATA(lt_accountwt)         = CORRESPONDING bapiacwt09_tab( ls_deep-toaccountwt ).
+
+      " check the duplicate entires.
+      SELECT SINGLE bseg~belnr INTO @DATA(lv_existing_belnr) FROM bkpf
+        INNER JOIN bseg ON bseg~bukrs = bkpf~bukrs
+                        AND bseg~belnr = bkpf~belnr
+                        AND bseg~gjahr = bkpf~gjahr
+          WHERE bkpf~bukrs = @ls_docmentheader-comp_code
+          AND bkpf~bldat = @ls_docmentheader-doc_date
+          AND bkpf~waers = @lv_currency
+          AND bkpf~xblnr = @ls_docmentheader-ref_doc_no   "Reference (XBLNR)
+          AND bseg~lifnr = @lv_vendor                     "Vendor
+          AND bseg~wrbtr = @lv_wrbtr                      "Document currency amount
+          AND bseg~koart = 'K'.                           "Vendor line item
+      IF sy-subrc = 0.
+        mo_context->get_message_container( )->add_message(
+          iv_msg_type   = lc_error
+          iv_msg_id     = '00'
+          iv_msg_number = '000'
+          iv_msg_text   = | { TEXT-002 } { lv_existing_belnr } { TEXT-003 }| ).
+
+        RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+          EXPORTING
+            textid = /iwbep/cx_mgw_busi_exception=>business_error.
+      ENDIF.
+
+      " Call your Z-BAPI wrapper for BAPI_ACC_DOCUMENT_POST
+      CALL FUNCTION 'ZFIN_GBL_AP_BAPI_ACC_DOCPOST'
+        EXPORTING
+          documentheader    = ls_docmentheader
+        TABLES
+          accountgl         = lt_accountgl
+          accountreceivable = lt_accountreceivable
+          accountpayable    = lt_accountpayable
+          accounttax        = lt_accounttax
+          currencyamount    = lt_currencyamount
+          criteria          = lt_criteria
+          valuefield        = lt_valuefield
+          extension1        = lt_extension1
+          return            = lt_return
+          paymentcard       = lt_paymentcard
+          contractitem      = lt_contractitem
+          extension2        = lt_extension2
+          realestate        = lt_realestate
+          accountwt         = lt_accountwt.
+
+      "Handle BAPI return status
+      IF line_exists( lt_return[ type = lc_error ] ) OR
+         line_exists( lt_return[ type = lc_abort ] ).
+
+        mo_context->get_message_container( )->add_messages_from_bapi( lt_return ).
+
+        RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+          EXPORTING
+            textid = /iwbep/cx_mgw_busi_exception=>business_error.
+
+      ELSE.
+        CALL FUNCTION 'BAPI_TRANSACTION_COMMIT' "Commit work
+          EXPORTING
+            wait = abap_true.
+
+        ls_deep-toreturn = CORRESPONDING #( lt_return ).
+
+        copy_data_to_ref(
+          EXPORTING is_data = ls_deep
+          CHANGING  cr_data = er_deep_entity ).      " Return created deep entity
+      ENDIF.
+    ENDIF.
+  ENDMETHOD.
+
+" A custom FM 
+* Purpose:                                                                                     *
+* Counts the number of lines in AP, GL, and TAX tables and adjusts totals.                     *
+* Adjusts currency amounts via BAPIs.                                                          *
+* Posts the accounting document using BAPI_ACC_DOCUMENT_POST; if line limits exceed.           *
+
+FUNCTION zfin_gbl_ap_bapi_acc_docpost .
+*"----------------------------------------------------------------------
+*"*"Local Interface:
+*"  IMPORTING
+*"     VALUE(DOCUMENTHEADER) TYPE  BAPIACHE09
+*"     VALUE(CUSTOMERCPD) TYPE  BAPIACPA09 OPTIONAL
+*"     VALUE(CONTRACTHEADER) TYPE  BAPIACCAHD OPTIONAL
+*"  EXPORTING
+*"     VALUE(OBJ_TYPE) TYPE  BAPIACHE09-OBJ_TYPE
+*"     VALUE(OBJ_KEY) TYPE  BAPIACHE09-OBJ_KEY
+*"     VALUE(OBJ_SYS) TYPE  BAPIACHE09-OBJ_SYS
+*"  TABLES
+*"      ACCOUNTGL STRUCTURE  BAPIACGL09 OPTIONAL
+*"      ACCOUNTRECEIVABLE STRUCTURE  BAPIACAR09 OPTIONAL
+*"      ACCOUNTPAYABLE STRUCTURE  BAPIACAP09 OPTIONAL
+*"      ACCOUNTTAX STRUCTURE  BAPIACTX09 OPTIONAL
+*"      CURRENCYAMOUNT STRUCTURE  BAPIACCR09
+*"      CRITERIA STRUCTURE  BAPIACKEC9 OPTIONAL
+*"      VALUEFIELD STRUCTURE  BAPIACKEV9 OPTIONAL
+*"      EXTENSION1 STRUCTURE  BAPIACEXTC OPTIONAL
+*"      RETURN STRUCTURE  BAPIRET2
+*"      PAYMENTCARD STRUCTURE  BAPIACPC09 OPTIONAL
+*"      CONTRACTITEM STRUCTURE  BAPIACCAIT OPTIONAL
+*"      EXTENSION2 STRUCTURE  BAPIPAREX OPTIONAL
+*"      REALESTATE STRUCTURE  BAPIACRE09 OPTIONAL
+*"      ACCOUNTWT STRUCTURE  BAPIACWT09 OPTIONAL
+*"----------------------------------------------------------------------
+
+
+  CONSTANTS: lc_p TYPE char1 VALUE 'P',
+             lc_1 TYPE char1 VALUE '1',
+             lc_2 TYPE char1 VALUE '2'.
+
+  DATA: lt_curr     TYPE TABLE OF bapiaccr09,
+        lt_acc_gl   TYPE TABLE OF bapiacgl09,
+        lt_tax      TYPE TABLE OF bapiactx09,
+        lv_from     TYPE i VALUE 1,
+        ld_return   LIKE bapireturn,
+        ld_length   TYPE i,
+        ld_type,
+        lv_value    TYPE p DECIMALS 2,
+        lv_gl_proc  TYPE i,
+        lv_tot_proc TYPE i,
+        lv_amount   TYPE bapiwrbtr.
+  DATA(lv_to) = '990'.
+
+  "Count Lines
+  DATA(lv_ap_lines)  = lines( accountpayable ).
+  DATA(lv_gl_lines)  = lines( accountgl ).
+  DATA(lv_tax_lines) = lines( accounttax ).
+
+  " Combine totals
+  DATA(lv_tot_lines) = lv_tax_lines + lv_gl_lines.
+
+  IF lv_ap_lines <= lv_to AND lv_gl_lines <= lv_to AND lv_tot_lines <= lv_to.
+
+    CALL FUNCTION 'BAPI_ACC_DOCUMENT_POST'
+      EXPORTING
+        documentheader    = documentheader
+        customercpd       = customercpd
+        contractheader    = contractheader
+      IMPORTING
+        obj_type          = obj_type
+        obj_key           = obj_key
+        obj_sys           = obj_sys
+      TABLES
+        accountgl         = accountgl
+        accountreceivable = accountreceivable
+        accountpayable    = accountpayable
+        accounttax        = accounttax
+        currencyamount    = currencyamount
+        criteria          = criteria
+        valuefield        = valuefield
+        extension1        = extension1
+        return            = return
+        paymentcard       = paymentcard
+        contractitem      = contractitem
+        extension2        = extension2
+        realestate        = realestate
+        accountwt         = accountwt.
+
+  ELSE.
+    DO.
+      IF lv_from > lv_to.
+        EXIT.
+      ENDIF.
+      DATA(lv_to_loop) = lv_to.
+
+      LOOP AT accountgl INTO DATA(ls_acc_gl) FROM lv_from TO lv_to_loop.
+        lv_gl_proc = lv_gl_proc + lv_from.
+        lv_tot_proc = lv_tot_proc + lv_from.
+        APPEND ls_acc_gl TO lt_acc_gl.
+
+        "Currency for GL
+        IF line_exists( currencyamount[ itemno_acc = ls_acc_gl-itemno_acc ] ).
+          DATA(ls_curr) = currencyamount[ itemno_acc = ls_acc_gl-itemno_acc ].
+          lv_amount = lv_amount + ls_curr-amt_doccur.
+          APPEND ls_curr TO lt_curr.
+        ENDIF.
+
+        WHILE lv_from <= lv_tax_lines
+           AND accounttax[ lv_from ]-itemno_tax < ls_acc_gl-itemno_acc.
+          lv_from = lv_from + 1.
+        ENDWHILE.
+
+        "Consume all matching tax lines for this GL item
+        WHILE lv_from <= lv_tax_lines
+           AND accounttax[ lv_from ]-itemno_tax = ls_acc_gl-itemno_acc.
+
+          DATA(ls_tax) = accounttax[ lv_from ].
+          APPEND ls_tax TO lt_tax.
+          lv_tot_proc = lv_tot_proc + lv_from.
+
+          "Currency for TAX
+          IF line_exists( currencyamount[ itemno_acc = ls_tax-itemno_acc ] ).
+            ls_curr = currencyamount[ itemno_acc = ls_tax-itemno_acc ]. "#EC SCOPE_OF_VAR
+            lv_amount = lv_amount + ls_curr-amt_doccur.
+            APPEND ls_curr TO lt_curr.                "#EC SCOPE_OF_VAR
+          ENDIF.
+          lv_from = lv_from + 1.
+        ENDWHILE.
+
+        CLEAR ls_acc_gl.
+        IF lv_tot_proc >= lv_to.
+          lv_to = lv_gl_proc.
+        ENDIF.
+        IF sy-tabix >= lv_to.
+          EXIT.
+        ENDIF.
+      ENDLOOP.
+
+      LOOP AT accountpayable INTO DATA(ls_acc_pay).
+        TRY.
+            DATA(ls_curr_pay) = currencyamount[ itemno_acc = ls_acc_pay-itemno_acc ].
+            ls_curr_pay-amt_doccur = lv_amount * - lv_from.
+            APPEND ls_curr_pay TO lt_curr.
+          CATCH cx_sy_itab_line_not_found.
+        ENDTRY.
+      ENDLOOP.
+
+      CALL FUNCTION 'BAPI_ACC_DOCUMENT_POST'
+        EXPORTING
+          documentheader    = documentheader
+          customercpd       = customercpd
+          contractheader    = contractheader
+        IMPORTING
+          obj_type          = obj_type
+          obj_key           = obj_key
+          obj_sys           = obj_sys
+        TABLES
+          accountgl         = lt_acc_gl
+          accountreceivable = accountreceivable
+          accountpayable    = accountpayable
+          accounttax        = lt_tax
+          currencyamount    = lt_curr
+          criteria          = criteria
+          valuefield        = valuefield
+          extension1        = extension1
+          return            = return
+          paymentcard       = paymentcard
+          contractitem      = contractitem
+          extension2        = extension2
+          realestate        = realestate
+          accountwt         = accountwt.
+
+      CLEAR: lv_amount,lt_curr, lt_acc_gl, lt_tax, return.
+      lv_from = lv_from + lv_gl_proc.
+      lv_to = lv_from + lv_to - lv_from.
+      IF lv_gl_lines <= lv_to.
+        lv_to = lv_gl_lines.
+      ENDIF.
+      CLEAR: lv_gl_proc, lv_tot_proc.
+
+    ENDDO.
+  ENDIF.
+ENDFUNCTION.
+" DPC EXT logic :
